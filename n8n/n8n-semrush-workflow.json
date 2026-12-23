@@ -1,0 +1,314 @@
+{
+  "name": "Bulk Domain SEO & AI Traffic Enrichment to Google Sheets using Apify Semrush Scraper",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Bulk Domain SEO & AI Traffic Enrichment to Google Sheets\n\nEnrich a list of domains with Semrush SEO metrics **and AI assistant referral traffic** (ChatGPT, Claude, Gemini, Perplexity), then write one flat row per domain back to Google Sheets. Built for SEO agencies, growth teams and founders who track competitors or qualify prospects.\n\nUses the Apify Actor [Semrush SEO & Traffic Scraper](https://apify.com/eitan02581-dev/semrush-seo-scraper). No Semrush account or API key is needed.\n\n### How it works\n1. **Start**: click *Test workflow*, or let the monthly schedule run on the 3rd.\n2. **Read domains**: reads the `Domains` tab of your Google Sheet.\n3. **Collect domains**: normalizes URLs to hosts, removes duplicates and caps the list at 500 domains, then sends all domains as one list.\n4. **Run Semrush SEO Scraper**: one Apify API call runs the Actor for the whole list and returns the dataset rows (usually seconds for dozens of domains).\n5. **Flatten results**: turns nested results (countries, keywords, competitors, AI traffic, history) into flat columns, including AI visits per assistant, AI share of visits and 6-month change for ChatGPT and Claude referrals.\n6. **Write results**: updates the `SEO Metrics` tab, matching rows on `domain`, so re-runs refresh existing rows instead of duplicating them.\n\n### Setup\n1. Create an Apify account and copy your API token (Console > Settings > API & Integrations).\n2. Create a **Header Auth** credential in the *Run Semrush SEO Scraper* node: Name `Authorization`, Value `Bearer <YOUR_APIFY_TOKEN>`.\n3. Create a Google Sheet with a tab named `Domains` (header `domain`, one domain per row) and an empty tab named `SEO Metrics`.\n4. Paste your spreadsheet ID into the two Google Sheets nodes and connect your Google Sheets credential.\n5. Run the workflow once and check the `SEO Metrics` tab.\n\n### Customization\nChange `MAX_DOMAINS` in *Collect domains into one list*. Use the schedule for monthly refreshes, because Semrush updates these metrics monthly. Add filters after *Flatten results* to keep only domains above an Authority Score threshold.\n\n### Notes and limits\nReturns Semrush public overview data: headline metrics, top countries, top keywords and top competitors. Use registrable domains (`wikipedia.org`, not `en.wikipedia.org`). Domains without public Semrush data appear with a `status` other than `ok`. The Actor is independent and not affiliated with Semrush.\n",
+        "height": 1180,
+        "width": 620,
+        "color": 5
+      },
+      "id": "d7202b50-f54b-47d5-8845-3aeb65d70c8f",
+      "name": "Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -760,
+        -260
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "c210444d-0d5b-4801-aa3c-e65c1233d9c3",
+      "name": "When clicking 'Test workflow'",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "months",
+              "monthsInterval": 1,
+              "triggerAtDayOfMonth": 3,
+              "triggerAtHour": 7
+            }
+          ]
+        }
+      },
+      "id": "b5fe2906-a4f3-4daf-901d-8b2ec1b489f9",
+      "name": "Monthly on the 3rd",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 1. Start and read the domain list\nPaste your spreadsheet ID in *Read domains from sheet*. The tab must be named **Domains** and have a `domain` column.",
+        "height": 300,
+        "width": 440,
+        "color": 7
+      },
+      "id": "0d7ed3c4-df84-4487-8bc2-731779c03ba9",
+      "name": "Section 1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        200,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_YOUR_SPREADSHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Domains"
+        },
+        "options": {}
+      },
+      "id": "a8afe7d6-97cb-44a0-a7ce-cd904c6ccdc8",
+      "name": "Read domains from sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        280,
+        80
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Collect the domains listed in the \"Domains\" tab into ONE list,\n// so the Actor runs once for the whole list instead of once per row.\n// Accepts a column named domain, domains, website, url, site or company_domain (first match wins).\n// Normalizes URLs to hosts (https://www.Notion.so/pricing -> notion.so), removes duplicates,\n// and caps the list so a typo cannot start a huge paid run. Raise MAX_DOMAINS if you need more.\nconst MAX_DOMAINS = 500;\nconst COLS = ['domain', 'Domain', 'domains', 'website', 'Website', 'url', 'URL', 'site', 'Site', 'company_domain', 'Company Domain'];\n\nfunction normalize(raw) {\n  let s = String(raw).trim().toLowerCase();\n  if (!s) return null;\n  if (!/^[a-z][a-z0-9+.-]*:\\/\\//.test(s)) s = 'http://' + s;\n  let host;\n  try { host = new URL(s).hostname; } catch (e) { return null; }\n  host = host.replace(/\\.+$/, '').replace(/^www\\d*\\./, '');\n  if (!/^([a-z0-9_-]+\\.)+(xn--[a-z0-9-]+|[a-z]{2,})$/.test(host)) return null;\n  return host;\n}\n\nconst rows = $input.all().map((i) => i.json || {});\nconst seen = new Set();\nconst domains = [];\nconst skipped = [];\nfor (const row of rows) {\n  let raw;\n  for (const c of COLS) {\n    if (row[c] != null && String(row[c]).trim()) { raw = String(row[c]).trim(); break; }\n  }\n  if (!raw) continue;\n  const d = normalize(raw);\n  if (!d) { skipped.push(raw); continue; }\n  if (seen.has(d)) continue;\n  seen.add(d);\n  domains.push(d);\n  if (domains.length >= MAX_DOMAINS) break;\n}\n\nif (!domains.length) {\n  throw new Error('No valid domains found in the \"Domains\" tab. Add a header named \"domain\" and at least one domain such as notion.so.');\n}\n\nreturn [{ json: { domains, count: domains.length, skipped, capped: domains.length >= MAX_DOMAINS } }];\n"
+      },
+      "id": "100149fe-02b8-4a6c-b65d-ef2c7605d3cf",
+      "name": "Collect domains into one list",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        520,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 2. Fetch Semrush SEO & AI traffic data\nAll domains are sent in one Apify run. Set the Header Auth credential (Authorization = Bearer token) on the HTTP Request node.",
+        "height": 300,
+        "width": 440,
+        "color": 7
+      },
+      "id": "a4b0186b-76c8-496a-9079-ebf301d673b5",
+      "name": "Section 2",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        680,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/eitan02581-dev~semrush-seo-scraper/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "timeout",
+              "value": "300"
+            },
+            {
+              "name": "maxTotalChargeUsd",
+              "value": "5"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ domains: $json.domains, includeHistory: true, includeNotFound: true }) }}",
+        "options": {
+          "timeout": 320000
+        }
+      },
+      "id": "8a4ddd8b-3425-484d-873b-8f64395bd940",
+      "name": "Run Semrush SEO Scraper (Apify)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        780,
+        80
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Apify API token (Header Auth)"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Turn each Actor result row into one flat row for the \"SEO Metrics\" tab.\n// The HTTP Request node returns a JSON array either as one item holding the array\n// or as one item per element, so handle both shapes.\nlet results = [];\nfor (const item of $input.all()) {\n  const j = item.json;\n  if (Array.isArray(j)) results.push(...j);\n  else if (j && Array.isArray(j.data)) results.push(...j.data);\n  else if (j && typeof j === 'object') results.push(j);\n}\n\nconst AI = { ChatGPT: 'chatgpt_visits', Claude: 'claude_visits', Gemini: 'gemini_visits', Perplexity: 'perplexity_visits' };\nconst num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : '');\nconst pct = (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 100) / 100 : '');\n\n// Change of an AI platform's referrals across the Actor's ~6-month history block.\nfunction aiChange(history, platform) {\n  const h = ((history && history.aiTraffic) || []).find((x) => x.platform === platform);\n  if (!h || !Array.isArray(h.history) || h.history.length < 2) return '';\n  const sorted = [...h.history].sort((a, b) => String(a.month).localeCompare(String(b.month)));\n  const first = sorted[0].visits;\n  const last = sorted[sorted.length - 1].visits;\n  if (!first) return '';\n  return Math.round(((last - first) / first) * 1000) / 10;\n}\n\nconst out = [];\nfor (const r of results) {\n  if (!r || typeof r !== 'object') continue;\n  const domain = r.domain || r.input || '';\n  if (!domain) continue;\n  const row = {\n    domain,\n    status: r.status || '',\n    data_month: r.dataMonth ? String(r.dataMonth).slice(0, 7) : '',\n    authority_score: num(r.authorityScore),\n    monthly_visits: num(r.visits),\n    visits_change_pct: pct(r.visitsChangePercent),\n    global_rank: num(r.globalRank),\n    bounce_rate_pct: pct(r.bounceRatePercent),\n    pages_per_visit: num(r.pagesPerVisit),\n    avg_visit_seconds: num(r.avgVisitDurationSeconds),\n    organic_search_traffic: num(r.organicSearchTraffic),\n    paid_search_traffic: num(r.paidSearchTraffic),\n    backlinks: num(r.backlinks),\n    referring_domains: num(r.referringDomains),\n    top_country: (r.topCountries && r.topCountries[0] && r.topCountries[0].country) || '',\n    top_keyword: (r.topOrganicKeywords && r.topOrganicKeywords[0] && r.topOrganicKeywords[0].keyword) || '',\n    top_competitor: (r.competitors && r.competitors[0] && r.competitors[0].domain) || '',\n    chatgpt_visits: '',\n    claude_visits: '',\n    gemini_visits: '',\n    perplexity_visits: '',\n    ai_assistants_visits: '',\n    ai_share_of_visits_pct: '',\n    chatgpt_6m_change_pct: '',\n    claude_6m_change_pct: '',\n    other_ai_sources: '',\n    error: r.error || '',\n    scraped_at: r.scrapedAt || '',\n  };\n  if (r.status === 'ok') {\n    const ai = Array.isArray(r.aiTraffic) ? r.aiTraffic : [];\n    let sum = 0;\n    for (const k of Object.values(AI)) row[k] = 0;\n    const others = [];\n    for (const a of ai) {\n      const key = AI[a.platform];\n      if (key) { row[key] = a.visits || 0; sum += a.visits || 0; }\n      else if (a.platform) others.push(`${a.platform} (${a.visits || 0})`);\n    }\n    row.ai_assistants_visits = sum;\n    row.ai_share_of_visits_pct = r.visits ? Math.round((sum / r.visits) * 100000) / 1000 : '';\n    row.chatgpt_6m_change_pct = aiChange(r.history, 'ChatGPT');\n    row.claude_6m_change_pct = aiChange(r.history, 'Claude');\n    row.other_ai_sources = others.join('; ');\n  }\n  out.push({ json: row });\n}\n\nif (!out.length) {\n  throw new Error('The Actor returned no rows. Check the Apify run log and that the Domains tab has valid domains.');\n}\nreturn out;\n"
+      },
+      "id": "acbf86cb-3ecc-4419-bbfa-248c289bb50d",
+      "name": "Flatten SEO and AI traffic rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1040,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 3. Flatten and write back\nNested results become one row per domain. *Write SEO metrics to sheet* updates rows matched on `domain`.",
+        "height": 300,
+        "width": 440,
+        "color": 7
+      },
+      "id": "a92a9346-ed7e-4930-9d1d-7c46c027d85c",
+      "name": "Section 3",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1160,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_YOUR_SPREADSHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "SEO Metrics"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "domain"
+          ],
+          "schema": []
+        },
+        "options": {}
+      },
+      "id": "0e110ab2-6f55-4f01-8a16-e04f3ad5a3af",
+      "name": "Write SEO metrics to sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1300,
+        80
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "When clicking 'Test workflow'": {
+      "main": [
+        [
+          {
+            "node": "Read domains from sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monthly on the 3rd": {
+      "main": [
+        [
+          {
+            "node": "Read domains from sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read domains from sheet": {
+      "main": [
+        [
+          {
+            "node": "Collect domains into one list",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect domains into one list": {
+      "main": [
+        [
+          {
+            "node": "Run Semrush SEO Scraper (Apify)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Semrush SEO Scraper (Apify)": {
+      "main": [
+        [
+          {
+            "node": "Flatten SEO and AI traffic rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Flatten SEO and AI traffic rows": {
+      "main": [
+        [
+          {
+            "node": "Write SEO metrics to sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "pinData": {}
+}
